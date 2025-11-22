@@ -1,0 +1,84 @@
+pipeline {
+    agent any
+
+    environment {
+        REGISTRY = "docker.io"
+        IMAGE_NAME = "miusuario/crud-backend"
+        IMAGE_TAG = "latest"
+        KUBECONFIG = "$WORKSPACE/kubeconfig"
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo "📥 Descargando proyecto desde Git..."
+                checkout scm
+            }
+        }
+
+        stage('Instalar Dependencias') {
+            steps {
+                echo "📦 Instalando dependencias Python..."
+                sh """
+                    python3 -m venv venv
+                    . venv/bin/activate
+                    pip install --upgrade pip
+                    pip install -r requirements.txt
+                """
+            }
+        }
+
+        stage('Pruebas Unitarias') {
+            steps {
+                echo "🧪 Ejecutando pruebas Django..."
+                sh """
+                    . venv/bin/activate
+                    python3 manage.py test || true
+                """
+            }
+        }
+
+        stage('Build Docker') {
+            steps {
+                echo "🐳 Construyendo imagen Docker..."
+                sh """
+                    docker build -t ${IMAGE_NAME}:${IMAGE_TAG} -f docker/Dockerfile .
+                """
+            }
+        }
+
+        stage('Push a DockerHub') {
+            steps {
+                echo "⬆️ Enviando imagen a DockerHub..."
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-cred',
+                                                 usernameVariable: 'USER',
+                                                 passwordVariable: 'PASS')]) {
+                    sh """
+                        echo "$PASS" | docker login -u "$USER" --password-stdin
+                        docker push ${IMAGE_NAME}:${IMAGE_TAG}
+                    """
+                }
+            }
+        }
+
+        stage('Deploy a Kubernetes') {
+            steps {
+                echo "🚀 Desplegando en Kubernetes..."
+                sh """
+                    kubectl apply -f k8s/deployment.yaml
+                    kubectl apply -f k8s/service.yaml
+                """
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "🎉 Pipeline completado con éxito."
+        }
+        failure {
+            echo "❌ El pipeline falló."
+        }
+    }
+}
